@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="{{ doc_lang }}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t('result_title') }} — {{ filename }}</title>
+<style>
+  /*
+    Fully self-contained: no external stylesheet or font links, since
+    this file is meant to be saved, emailed, and opened later --
+    possibly offline, possibly on a machine that never had the app
+    running on it. System fonts render Devanagari/Tamil/Telugu/Kannada
+    correctly on essentially every modern OS without a web font.
+  */
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Noto Sans", Roboto, Arial, sans-serif;
+    color: #2a2420;
+    background: #fff;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 32px 20px 60px;
+    line-height: 1.6;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 4px 0; }
+  h3 { font-size: 1.05rem; margin: 0 0 10px 0; }
+  .meta {
+    font-size: 0.85rem;
+    color: #6b625a;
+    margin-bottom: 20px;
+    border-bottom: 1px solid #e4ded5;
+    padding-bottom: 16px;
+  }
+  .meta div { margin-bottom: 2px; }
+  .disclaimer {
+    font-size: 0.8rem;
+    color: #6b625a;
+    background: #f6f2ea;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 28px;
+  }
+  section { margin-bottom: 30px; }
+  .risk-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    margin-bottom: 16px;
+  }
+  .risk-badge--High { background: #fbe3dd; color: #b1442e; }
+  .risk-badge--Medium { background: #faedd6; color: #a5701a; }
+  .risk-badge--Low { background: #dcefe9; color: #1f7a63; }
+  .clause-card {
+    border-left: 3px solid #e4ded5;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: #f9f6f0;
+    border-radius: 0 8px 8px 0;
+  }
+  .clause-card--flag { border-left-color: #b1442e; }
+  .clause-text {
+    font-family: "SFMono-Regular", Consolas, monospace;
+    font-size: 0.85rem;
+    margin: 0 0 6px 0;
+  }
+  .clause-reason { font-size: 0.82rem; color: #b1442e; margin: 0; }
+  .clause-matched { font-size: 0.78rem; color: #6b625a; margin: 6px 0 0 0; font-style: italic; }
+  .empty-state { color: #6b625a; font-size: 0.9rem; }
+  .flag-severity-pill { margin-bottom: 8px; font-size: 0.75rem; padding: 4px 10px; }
+  @media print {
+    body { padding: 0; }
+  }
+</style>
+</head>
+<body>
+
+  <h1>{{ t('result_title') }}</h1>
+
+  <div class="meta">
+    <div>{{ t('report_filename_label') }}: {{ filename }}</div>
+    <div>{{ t('detected_language', language=t('lang_name_' + doc_lang)) }}</div>
+  </div>
+
+  <div class="disclaimer">{{ t('report_generated_note') }}</div>
+
+  <span class="risk-badge risk-badge--{{ risk.level }}">
+    {{ t('level_' + risk.level|lower) }} {{ t('risk_word') }} ·
+    {{ risk.flags|length }} {{ t('clauses_flagged_suffix') }}
+  </span>
+
+  <section>
+    <h3>{{ t('summary_heading') }}</h3>
+    {% if summary %}
+      <p>{{ summary }}</p>
+    {% else %}
+      <div class="empty-state">{{ t('summary_empty') }}</div>
+    {% endif %}
+  </section>
+
+  <section>
+    <h3>{{ t('tab_risk') }}</h3>
+    {% if risk.flags %}
+      {% for flag in risk.flags %}
+        <div class="clause-card clause-card--flag">
+          <span class="risk-badge risk-badge--{{ flag.severity }} flag-severity-pill">
+            {{ t('level_' + flag.severity|lower) }}
+          </span>
+          <p class="clause-text">{{ flag.clause }}</p>
+          <p class="clause-reason">⚑ {{ flag.reason }}</p>
+          {% if flag.matched_text %}
+            <p class="clause-matched">{{ t('flag_matched_label') }}: “{{ flag.matched_text }}”</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state">{{ t('risk_empty') }}</div>
+    {% endif %}
+  </section>
+
+  <section>
+    <h3>{{ t('tab_clauses') }}</h3>
+    {% if clauses %}
+      {% for clause in clauses %}
+        <div class="clause-card">
+          <p class="clause-text">{{ clause }}</p>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state">{{ t('clauses_empty') }}</div>
+    {% endif %}
+  </section>
+
+  <section>
+    <h3>{{ t('plain_heading') }}</h3>
+    <p style="white-space: pre-wrap;">{{ simplified }}</p>
+  </section>
+
+</body>
+</html>

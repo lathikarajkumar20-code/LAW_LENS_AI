@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}{{ t('result_title') }} — Law Lens AI{% endblock %}
+
+{% block topbar_action %}
+  <a href="{{ url_for('dashboard') }}" class="topbar-action">{{ t('nav_new_scan') }}</a>
+{% endblock %}
+
+{% block content %}
+  <span class="eyebrow">{{ filename }} · {{ t('detected_language', language=t('lang_name_' + doc_lang)) }}</span>
+  <h1>{{ t('result_title') }}</h1>
+
+  <div class="card">
+    <span class="risk-badge risk-badge--{{ risk.level }}">
+      <span class="risk-dot"></span>
+      {{ t('level_' + risk.level|lower) }} {{ t('risk_word') }} ·
+      {{ risk.flags|length }} {{ t('clauses_flagged_suffix') }}
+    </span>
+    {% if audio_path or summary %}
+      <div class="no-print">
+        <div class="field-hint" style="margin-top:14px;">{{ t('listen_summary') }}</div>
+        {% if audio_path %}
+          <audio class="audio-player" id="summary-audio" controls src="/{{ audio_path|replace('\\', '/') }}"></audio>
+        {% endif %}
+        {# Browser voice: used when server audio is missing or fails to load #}
+        <button type="button" id="speak-fallback" class="btn btn-secondary" style="margin-top:10px;{% if audio_path %}display:none;{% endif %}">&#9654; {{ t('listen_summary') }}</button>
+      </div>
+    {% endif %}
+
+    <div class="report-actions no-print">
+      <form method="POST" action="{{ url_for('report') }}" target="_blank">
+        <input type="hidden" name="payload" value="{{ report_payload }}">
+        <button type="submit" class="btn btn-secondary">{{ t('btn_download_report') }}</button>
+      </form>
+      <button type="button" class="btn btn-secondary" onclick="window.print()">{{ t('btn_print_report') }}</button>
+    </div>
+  </div>
+
+  <div class="tabs no-print" role="tablist">
+    <button class="tab is-active" data-tab="summary">{{ t('tab_summary') }}</button>
+    <button class="tab" data-tab="plain">{{ t('tab_plain') }}</button>
+    <button class="tab" data-tab="risk">{{ t('tab_risk') }}</button>
+    <button class="tab" data-tab="clauses">{{ t('tab_clauses') }}</button>
+    <button class="tab" data-tab="original">{{ t('tab_original') }}</button>
+  </div>
+
+  <div id="panel-summary" class="tab-panel is-active">
+    <div class="card">
+      <h3>{{ t('summary_heading') }}</h3>
+      {% if summary %}
+        <p style="color:var(--ink);">{{ summary }}</p>
+      {% else %}
+        <div class="empty-state">{{ t('summary_empty') }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="panel-plain" class="tab-panel">
+    <div class="card">
+      <h3>{{ t('plain_heading') }}</h3>
+      <p style="color:var(--ink); white-space: pre-wrap;">{{ simplified }}</p>
+    </div>
+  </div>
+
+  <div id="panel-risk" class="tab-panel">
+    {% if risk.flags %}
+      {% for flag in risk.flags %}
+        <div class="clause-card clause-card--flag">
+          <span class="risk-badge risk-badge--{{ flag.severity }} flag-severity-pill">
+            {{ t('level_' + flag.severity|lower) }}
+          </span>
+          <p class="clause-text">{{ flag.clause }}</p>
+          <p class="clause-reason">⚑ {{ flag.reason }}</p>
+          {% if flag.matched_text %}
+            <p class="clause-matched">{{ t('flag_matched_label') }}: “{{ flag.matched_text }}”</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="card">
+        <div class="empty-state">{{ t('risk_empty') }}</div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div id="panel-clauses" class="tab-panel">
+    {% if clauses %}
+      {% for clause in clauses %}
+        <div class="clause-card">
+          <p class="clause-text">{{ clause }}</p>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="card">
+        <div class="empty-state">{{ t('clauses_empty') }}</div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div id="panel-original" class="tab-panel">
+    <div class="card">
+      <h3>{{ t('original_heading') }}</h3>
+      <div class="doc-text">{{ text }}</div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var btn = document.getElementById('speak-fallback');
+    if (!btn) return;
+    var audio = document.getElementById('summary-audio');
+    var langMap = {en: 'en-IN', hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN'};
+    var text = {{ summary|tojson }};
+    var lang = langMap['{{ doc_lang }}'] || 'en-IN';
+    function pickVoice() {
+      var voices = window.speechSynthesis.getVoices() || [];
+      var base = lang.split('-')[0];
+      return voices.find(function (v) { return v.lang === lang; }) ||
+             voices.find(function (v) { return v.lang && v.lang.split('-')[0] === base; }) || null;
+    }
+    btn.addEventListener('click', function () {
+      if (!('speechSynthesis' in window)) { alert('Voice is not supported in this browser.'); return; }
+      var voice = pickVoice();
+      if (!voice && lang.split('-')[0] !== 'en') {
+        alert('This device has no installed voice for this language, so it cannot read the summary aloud. Try Chrome on Android, or install the language\'s text-to-speech voice in your device settings.');
+        return;
+      }
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = lang;
+      if (voice) u.voice = voice;
+      window.speechSynthesis.speak(u);
+    });
+    // Voices load asynchronously in Chrome; touching the list early primes it.
+    if ('speechSynthesis' in window) { window.speechSynthesis.getVoices(); }
+    if (audio) {
+      audio.addEventListener('error', function () { audio.style.display = 'none'; btn.style.display = ''; });
+    }
+  })();
+  </script>
+  <script>
+    document.querySelectorAll('.tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('is-active'); });
+        document.querySelectorAll('.tab-panel').forEach(function (p) { p.classList.remove('is-active'); });
+        tab.classList.add('is-active');
+        document.getElementById('panel-' + tab.dataset.tab).classList.add('is-active');
+      });
+    });
+  </script>
+{% endblock %}

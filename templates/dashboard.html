@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ t('dashboard_title') }} — Law Lens AI{% endblock %}
+
+{% block topbar_action %}
+  <a href="{{ url_for('logout') }}" class="topbar-action">{{ t('nav_logout') }}</a>
+{% endblock %}
+
+{% block content %}
+  <span class="eyebrow">{{ t('signed_in_as', username=username) }}</span>
+  <h1>{{ t('dashboard_title') }}</h1>
+  <p>{{ t('dashboard_subtitle') }}</p>
+
+  {% if error %}
+    <div class="alert alert-error">{{ error }}</div>
+  {% endif %}
+
+  <div class="card">
+    <form method="POST" action="{{ url_for('upload') }}" enctype="multipart/form-data" novalidate>
+      <div class="upload-drop">
+        <svg class="upload-icon" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M20 25V7M20 7l-7 7M20 7l7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M6 27v4a3 3 0 003 3h22a3 3 0 003-3v-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <strong>{{ t('upload_choose') }}</strong>
+        <div class="field-hint">{{ t('upload_hint') }}</div>
+        <input type="file" name="pdf" accept="application/pdf" required>
+      </div>
+      <button type="submit" class="btn btn-primary" style="margin-top:16px;">{{ t('btn_analyze') }}</button>
+    </form>
+  </div>
+
+  <h2 style="margin-top:28px;">{{ t('whatyouget_title') }}</h2>
+  <div class="stat-row">
+    <div class="stat">
+      <div class="stat-value">A→B</div>
+      <div class="stat-label">{{ t('stat_plain_label') }}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value">⚑</div>
+      <div class="stat-label">{{ t('stat_risk_label') }}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value">▶</div>
+      <div class="stat-label">{{ t('stat_audio_label') }}</div>
+    </div>
+  </div>
+{% endblock %}

@@ -1,0 +1,24 @@
+flask>=3.0
+werkzeug>=3.0
+
+# PDF extraction
+pdfplumber
+PyPDF2
+
+# NLP (all optional at runtime — the app degrades gracefully if these
+# aren't installed or their models can't be downloaded)
+nltk
+transformers
+torch
+
+# Text-to-speech
+edge-tts>=7.0
+gTTS
+
+# Production server (see README for usage)
+gunicorn
+
+# OCR for scanned PDFs (optional; also needs the Tesseract program installed)
+pymupdf
+pytesseract
+pillow

@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('login_title') }} — Law Lens AI{% endblock %}
+
+{% block content %}
+
+<div class="auth-card">
+
+  <div class="lens-hero" aria-hidden="true">
+    <div class="lens-hero__legalese">
+      {{ t('hero_legalese') }}
+    </div>
+
+    <div class="lens-hero__plain">
+      {{ t('hero_plain') }}
+    </div>
+
+    <div class="lens-ring"></div>
+  </div>
+
+
+  <div class="auth-header">
+
+    <span class="eyebrow">
+      {{ t('login_eyebrow') }}
+    </span>
+
+    <h1>
+      {{ t('login_title') }}
+    </h1>
+
+    <p>
+      {{ t('login_subtitle') }}
+    </p>
+
+  </div>
+
+
+  {% if just_registered %}
+    <div class="alert alert-success">
+      {{ t('login_success_registered') }}
+    </div>
+  {% endif %}
+
+  {% if just_reset %}
+    <div class="alert alert-success">
+      {{ t('login_success_reset') }}
+    </div>
+  {% endif %}
+
+
+  {% if error %}
+    <div class="alert alert-error">
+      {{ error }}
+    </div>
+  {% endif %}
+
+
+
+  <form method="POST"
+        action="{{ url_for('login') }}"
+        novalidate>
+
+
+    <div class="field">
+
+      <label for="username">
+        {{ t('field_username') }}
+      </label>
+
+      <input
+        type="text"
+        id="username"
+        name="username"
+        value="{{ username or '' }}"
+        autocomplete="username"
+        autocapitalize="none"
+        placeholder="Enter username"
+        required>
+
+    </div>
+
+
+
+    <div class="field">
+
+      <label for="password">
+        {{ t('field_password') }}
+      </label>
+
+      <input
+        type="password"
+        id="password"
+        name="password"
+        autocomplete="current-password"
+        placeholder="Enter password"
+        required>
+
+    </div>
+
+
+
+    <button type="submit" class="btn btn-primary">
+      {{ t('btn_login') }}
+    </button>
+
+
+  </form>
+
+
+
+  <div class="form-switch">
+
+    <a href="{{ url_for('forgot_password') }}">
+      {{ t('link_forgot_password') }}
+    </a>
+    </div>
+    <div>
+
+    <span class="divider">•</span>
+
+    {{ t('login_switch_text') }}
+
+    <a href="{{ url_for('register') }}">
+      {{ t('link_create_account') }}
+    </a>
+
+  </div>
+
+
+</div>
+
+{% endblock %}
