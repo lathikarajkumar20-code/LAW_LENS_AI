@@ -5,6 +5,7 @@ less dependency than the job requires.
 """
 
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
@@ -21,6 +22,9 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database.db"
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # SQLite ignores FOREIGN KEY / ON DELETE CASCADE unless this is
+    # switched on for every new connection.
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -81,6 +85,34 @@ def init_db():
     conn.execute(
         "DELETE FROM password_reset_tokens WHERE expires_at < ?",
         (int(time.time()) - 86400,),
+    )
+
+    # Per-user document history (see Document below). Every read and
+    # write is filtered by user_id, which is what keeps one user's
+    # contracts private from another; the foreign key just guarantees
+    # a document can never point at a user that doesn't exist, and
+    # cascades the delete if the account is ever removed.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            doc_lang TEXT NOT NULL DEFAULT 'en',
+            extracted_text TEXT,
+            summary TEXT,
+            risk_analysis TEXT,      -- JSON: {"level", "score", "flags"}
+            simplified_text TEXT,
+            clauses TEXT,            -- JSON list of key clauses
+            status TEXT NOT NULL DEFAULT 'processing',  -- processing | completed | failed
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- UTC
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_documents_user "
+        "ON documents(user_id, created_at DESC)"
     )
 
     conn.commit()
@@ -260,3 +292,171 @@ class PasswordResetToken:
         conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE id = ?", (token_id,))
         conn.commit()
         conn.close()
+
+
+def _loads(value, default):
+    try:
+        return json.loads(value) if value else default
+    except (ValueError, TypeError):
+        return default
+
+
+class Document:
+    """
+    One saved contract analysis. Only the extracted text and the
+    analysis are kept -- the uploaded PDF itself is still deleted
+    right after text extraction (see /upload in app.py).
+
+    Every method takes the owner's `user_id` and includes it in the
+    WHERE clause, so a document id belonging to someone else behaves
+    exactly like a document that doesn't exist.
+    """
+
+    @staticmethod
+    def create_pending(user_id, filename):
+        """Insert a 'processing' row and return its id."""
+        conn = get_connection()
+        try:
+            cursor = conn.execute(
+                "INSERT INTO documents (user_id, filename, status) VALUES (?, ?, 'processing')",
+                (user_id, filename),
+            )
+            conn.commit()
+            return cursor.lastrowid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def complete(doc_id, user_id, *, doc_lang, extracted_text, summary,
+                 risk, simplified_text, clauses):
+        conn = get_connection()
+        try:
+            conn.execute(
+                """
+                UPDATE documents
+                   SET doc_lang = ?, extracted_text = ?, summary = ?,
+                       risk_analysis = ?, simplified_text = ?, clauses = ?,
+                       status = 'completed'
+                 WHERE id = ? AND user_id = ?
+                """,
+                (
+                    doc_lang, extracted_text, summary,
+                    json.dumps(risk), simplified_text, json.dumps(clauses),
+                    doc_id, user_id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def fail(doc_id, user_id):
+        conn = get_connection()
+        try:
+            conn.execute(
+                "UPDATE documents SET status = 'failed' WHERE id = ? AND user_id = ?",
+                (doc_id, user_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def list_for_user(user_id):
+        """Newest first. Leaves out the big text columns -- the list
+        page only needs the filename, date, status and risk level."""
+        conn = get_connection()
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, filename, doc_lang, status, created_at, risk_analysis
+                  FROM documents
+                 WHERE user_id = ?
+                 ORDER BY created_at DESC, id DESC
+                """,
+                (user_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+
+        docs = []
+        for row in rows:
+            risk = _loads(row["risk_analysis"], {})
+            docs.append({
+                "id": row["id"],
+                "filename": row["filename"],
+                "doc_lang": row["doc_lang"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "risk_level": risk.get("level"),
+            })
+        return docs
+
+    @staticmethod
+    def get_for_user(doc_id, user_id):
+        """Full record as a dict, or None if it doesn't exist or isn't
+        this user's."""
+        conn = get_connection()
+        try:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE id = ? AND user_id = ?",
+                (doc_id, user_id),
+            ).fetchone()
+        finally:
+            conn.close()
+
+        if row is None:
+            return None
+
+        return {
+            "id": row["id"],
+            "filename": row["filename"],
+            "doc_lang": row["doc_lang"],
+            "status": row["status"],
+            "created_at": row["created_at"],
+            "extracted_text": row["extracted_text"] or "",
+            "summary": row["summary"] or "",
+            "simplified_text": row["simplified_text"] or "",
+            "risk": _loads(row["risk_analysis"], {"level": "Low", "score": 0, "flags": []}),
+            "clauses": _loads(row["clauses"], []),
+        }
+
+    @staticmethod
+    def delete_for_user(doc_id, user_id):
+        conn = get_connection()
+        try:
+            cursor = conn.execute(
+                "DELETE FROM documents WHERE id = ? AND user_id = ?",
+                (doc_id, user_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
+
+    @staticmethod
+    def delete_all_for_user(user_id):
+        conn = get_connection()
+        try:
+            cursor = conn.execute("DELETE FROM documents WHERE user_id = ?", (user_id,))
+            conn.commit()
+            return cursor.rowcount
+        finally:
+            conn.close()
+
+    @staticmethod
+    def counts_for_user(user_id):
+        """(total documents, completed analyses)"""
+        conn = get_connection()
+        try:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM(status = 'completed'), 0) AS completed
+                  FROM documents WHERE user_id = ?
+                """,
+                (user_id,),
+            ).fetchone()
+            return row["total"], row["completed"]
+        finally:
+            conn.close()

@@ -4,7 +4,8 @@ Law Lens AI — Flask application entry point.
 Routes: registration/login (username+password auth backed by
 models.py), the document dashboard, and the PDF upload/analysis
 pipeline (extraction -> language detection -> simplification,
-risk-flagging, summarization, and narration in utils/).
+risk-flagging, summarization, and narration in utils/), plus a
+per-user document history (/history) of past analyses.
 """
 
 from __future__ import annotations
@@ -12,13 +13,14 @@ from __future__ import annotations
 import logging
 import sys
 
-from flask import Flask, render_template, request, redirect, url_for, session, Response
-from models import init_db, User, PasswordResetToken
+from flask import Flask, render_template, request, redirect, url_for, session, Response, abort
+from models import init_db, User, PasswordResetToken, Document
 import json
 import os
 import re
 import time
 import uuid
+from datetime import datetime, timezone
 from werkzeug.utils import secure_filename
 
 
@@ -420,13 +422,40 @@ def login():
 # Dashboard
 # ===============================
 
+def _current_user():
+    """The logged-in User row, or None. The session only stores the
+    username, so history queries resolve it to a user id here. If the
+    account no longer exists, the stale session is cleared."""
+    username = session.get("user")
+    if not username:
+        return None
+    user = User.get_by_username(username)
+    if user is None:
+        session.pop("user", None)
+    return user
+
+
+def _render_dashboard(error=None):
+    """Render the dashboard with the document counters. Shared by the
+    dashboard route and by the upload/report error paths."""
+    user = _current_user()
+    total, completed = Document.counts_for_user(user.id) if user else (0, 0)
+    return render_template(
+        "dashboard.html",
+        username=session.get("user"),
+        error=error,
+        total_documents=total,
+        completed_documents=completed,
+    )
+
+
 @app.route("/dashboard")
 def dashboard():
 
     if "user" not in session:
         return redirect("/login")
 
-    return render_template("dashboard.html", username=session["user"])
+    return _render_dashboard()
 
 
 # ===============================
@@ -440,8 +469,9 @@ def _render_result(data: dict, ui_lang: str):
     different UI language. `data` matches the JSON structure embedded
     as the hidden `payload` field on result.html, so a round trip
     through that field (either to /report or back to /set-language)
-    always carries everything needed to redraw the page -- consistent
-    with the app never persisting document content server-side.
+    always carries everything needed to redraw the page. Saved
+    analyses (see /history) are rebuilt into the same dict, so old
+    reports reuse this exact page.
     """
     doc_lang = data.get("doc_lang") if data.get("doc_lang") in SUPPORTED_UI_LANGUAGES else "en"
     risk = data.get("risk") or {"level": "Low", "score": 0, "flags": []}
@@ -472,18 +502,22 @@ def upload():
     if "user" not in session:
         return redirect("/login")
 
+    user = _current_user()
+    if user is None:
+        return redirect("/login")
+
     ui_lang = get_ui_lang()
 
     if "pdf" not in request.files:
-        return render_template("dashboard.html", username=session["user"], error=t("err_no_pdf", ui_lang))
+        return _render_dashboard(t("err_no_pdf", ui_lang))
 
     file = request.files["pdf"]
 
     if file.filename == "":
-        return render_template("dashboard.html", username=session["user"], error=t("err_choose_pdf", ui_lang))
+        return _render_dashboard(t("err_choose_pdf", ui_lang))
 
     if not allowed_file(file.filename):
-        return render_template("dashboard.html", username=session["user"], error=t("err_pdf_only", ui_lang))
+        return _render_dashboard(t("err_pdf_only", ui_lang))
 
     # Prefix with a short unique id so two people uploading
     # "lease.pdf" at the same time don't overwrite each other.
@@ -493,6 +527,10 @@ def upload():
     path = os.path.join(app.config["UPLOAD_FOLDER"], filename)
 
     file.save(path)
+
+    # Record the upload in this user's history as 'processing'; it is
+    # flipped to 'completed' (or 'failed') below.
+    doc_id = Document.create_pending(user.id, original_name)
 
     # Extract PDF text, then delete the uploaded file immediately --
     # nothing past this point needs it again, and it can contain
@@ -505,7 +543,11 @@ def upload():
         try:
             text = extract_text(path)
         except PDFReadError as exc:
-            return render_template("dashboard.html", username=session["user"], error=str(exc))
+            Document.fail(doc_id, user.id)
+            return _render_dashboard(str(exc))
+        except Exception:
+            Document.fail(doc_id, user.id)
+            raise
     finally:
         try:
             os.remove(path)
@@ -515,25 +557,41 @@ def upload():
     # Detect the *document's* language (independent of the UI language
     # the visitor has selected) so a Hindi lease gets a Hindi analysis
     # even if someone's browsing the app in English, and vice versa.
-    cleaned_text = clean_text(text)
-    doc_lang = detect_document_language(cleaned_text)
+    try:
+        cleaned_text = clean_text(text)
+        doc_lang = detect_document_language(cleaned_text)
 
-    # NLP processing, all driven by the detected document language
-    simplified_text = simplify_text(cleaned_text, lang=doc_lang)
-    clauses = extract_key_sections(cleaned_text, lang=doc_lang)
-    risk = detect_risk(cleaned_text, lang=doc_lang)
-    summary = summarize_text(cleaned_text, lang=doc_lang)
+        # NLP processing, all driven by the detected document language
+        simplified_text = simplify_text(cleaned_text, lang=doc_lang)
+        clauses = extract_key_sections(cleaned_text, lang=doc_lang)
+        risk = detect_risk(cleaned_text, lang=doc_lang)
+        summary = summarize_text(cleaned_text, lang=doc_lang)
 
-    # Narrate in the document's language too, so the audio matches the summary
-    audio_path = text_to_speech(summary, lang=doc_lang) if summary else None
+        # Narrate in the document's language too, so the audio matches the summary
+        audio_path = text_to_speech(summary, lang=doc_lang) if summary else None
+    except Exception:
+        # Don't leave a row stuck on 'processing' if the analysis blows up.
+        Document.fail(doc_id, user.id)
+        raise
+
+    # Save the analysis to this user's history. The uploaded PDF is
+    # already gone; only the extracted text and the analysis are kept.
+    # audio_path is deliberately not saved: audio files are swept from
+    # disk by the retention job, so an old path would point at nothing.
+    Document.complete(
+        doc_id, user.id,
+        doc_lang=doc_lang,
+        extracted_text=cleaned_text,
+        summary=summary,
+        risk=risk,
+        simplified_text=simplified_text,
+        clauses=clauses,
+    )
 
     # Bundled up as JSON and tucked into a hidden field on the result
     # page (see result.html) so both the "Download report" button and
     # the language switcher can post it straight back to the server
-    # (/report and /set-language respectively) without the server
-    # needing to have kept a copy of the analysis anywhere -- nothing
-    # about this document is written to disk or the database at any
-    # point.
+    # (/report and /set-language respectively).
     data = {
         "filename": original_name,
         "doc_lang": doc_lang,
@@ -582,7 +640,7 @@ def report():
     try:
         data = json.loads(raw_payload)
     except (ValueError, TypeError):
-        return render_template("dashboard.html", username=session["user"], error=t("err_report_invalid", ui_lang))
+        return _render_dashboard(t("err_report_invalid", ui_lang))
 
     filename = data.get("filename") or "document.pdf"
     doc_lang = data.get("doc_lang") if data.get("doc_lang") in SUPPORTED_UI_LANGUAGES else "en"
@@ -606,6 +664,84 @@ def report():
         mimetype="text/html",
         headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
     )
+
+
+# ===============================
+# Document history
+# ===============================
+
+@app.route("/history")
+def history():
+    user = _current_user()
+    if user is None:
+        return redirect("/login")
+
+    total, completed = Document.counts_for_user(user.id)
+    return render_template(
+        "history.html",
+        username=user.username,
+        documents=Document.list_for_user(user.id),
+        total_documents=total,
+        completed_documents=completed,
+        notice=request.args.get("notice"),
+    )
+
+
+@app.route("/history/<int:doc_id>")
+def history_view(doc_id):
+    """Reopen a saved report in the normal result page."""
+    user = _current_user()
+    if user is None:
+        return redirect("/login")
+
+    doc = Document.get_for_user(doc_id, user.id)
+    # 404 (not 403) for someone else's document, so ids can't be probed.
+    if doc is None or doc["status"] != "completed":
+        abort(404)
+
+    # created_at is a UTC "YYYY-MM-DD HH:MM:SS" string; the result and
+    # download templates expect the epoch seconds that /upload produces.
+    try:
+        generated_at = int(
+            datetime.strptime(doc["created_at"], "%Y-%m-%d %H:%M:%S")
+            .replace(tzinfo=timezone.utc)
+            .timestamp()
+        )
+    except (TypeError, ValueError):
+        generated_at = None
+
+    data = {
+        "filename": doc["filename"],
+        "doc_lang": doc["doc_lang"],
+        "summary": doc["summary"],
+        "simplified": doc["simplified_text"],
+        "text": doc["extracted_text"],
+        "clauses": doc["clauses"],
+        "risk": doc["risk"],
+        "audio_path": None,  # narration files are temporary; not kept in history
+        "generated_at": generated_at,
+    }
+    return _render_result(data, get_ui_lang())
+
+
+@app.route("/history/<int:doc_id>/delete", methods=["POST"])
+def history_delete(doc_id):
+    user = _current_user()
+    if user is None:
+        return redirect("/login")
+
+    deleted = Document.delete_for_user(doc_id, user.id)
+    return redirect(url_for("history", notice="deleted" if deleted else "missing"))
+
+
+@app.route("/history/delete-all", methods=["POST"])
+def history_delete_all():
+    user = _current_user()
+    if user is None:
+        return redirect("/login")
+
+    Document.delete_all_for_user(user.id)
+    return redirect(url_for("history", notice="cleared"))
 
 
 # ===============================

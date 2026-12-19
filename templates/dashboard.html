@@ -2,6 +2,7 @@
 {% block title %}{{ t('dashboard_title') }} — Law Lens AI{% endblock %}
 
 {% block topbar_action %}
+  <a href="{{ url_for('history') }}" class="topbar-action">Document history</a>
   <a href="{{ url_for('logout') }}" class="topbar-action">{{ t('nav_logout') }}</a>
 {% endblock %}
 
@@ -28,6 +29,19 @@
       <button type="submit" class="btn btn-primary" style="margin-top:16px;">{{ t('btn_analyze') }}</button>
     </form>
   </div>
+
+  <h2 style="margin-top:28px;">Your documents</h2>
+  <div class="stat-row">
+    <div class="stat">
+      <div class="stat-value">{{ total_documents }}</div>
+      <div class="stat-label">Uploaded contracts (total documents)</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value">{{ completed_documents }}</div>
+      <div class="stat-label">Analysis records (completed analyses)</div>
+    </div>
+  </div>
+  <p style="margin-top:12px;"><a href="{{ url_for('history') }}">View document history →</a></p>
 
   <h2 style="margin-top:28px;">{{ t('whatyouget_title') }}</h2>
   <div class="stat-row">

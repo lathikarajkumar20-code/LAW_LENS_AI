@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Document History — Law Lens AI{% endblock %}
+
+{% block topbar_action %}
+  <a href="{{ url_for('dashboard') }}" class="topbar-action">Upload a contract</a>
+  <a href="{{ url_for('logout') }}" class="topbar-action">{{ t('nav_logout') }}</a>
+{% endblock %}
+
+{% block content %}
+  <style>
+    .hist-table { width:100%; border-collapse:collapse; }
+    .hist-table th, .hist-table td { text-align:left; padding:10px 12px; border-bottom:1px solid rgba(128,128,128,.25); vertical-align:middle; }
+    .hist-table th { font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; opacity:.7; }
+    .hist-table tr:last-child td { border-bottom:none; }
+    .hist-scroll { overflow-x:auto; }
+    .hist-actions { white-space:nowrap; text-align:right; }
+    .hist-actions form { display:inline; }
+    .hist-fname { font-weight:600; word-break:break-word; }
+    .hist-risk-High { color:#b91c1c; font-weight:600; }
+    .hist-risk-Medium { color:#b45309; font-weight:600; }
+    .hist-risk-Low { color:#15803d; font-weight:600; }
+    .hist-status-failed { color:#b91c1c; }
+    .hist-status-processing { color:#b45309; }
+    .hist-status-completed { color:#15803d; }
+    .hist-toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+    .hist-notice { padding:10px 14px; border-radius:8px; margin-bottom:16px; background:rgba(21,128,61,.12); }
+  </style>
+
+  <span class="eyebrow">{{ t('signed_in_as', username=username) }}</span>
+  <h1>Document History</h1>
+
+  <div class="stat-row">
+    <div class="stat">
+      <div class="stat-value">{{ total_documents }}</div>
+      <div class="stat-label">Uploaded contracts (total documents)</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value">{{ completed_documents }}</div>
+      <div class="stat-label">Analysis records (completed analyses)</div>
+    </div>
+  </div>
+
+  {% if notice == 'deleted' %}<div class="hist-notice">Document deleted.</div>
+  {% elif notice == 'cleared' %}<div class="hist-notice">Your document history has been cleared.</div>
+  {% elif notice == 'missing' %}<div class="hist-notice">That document no longer exists.</div>{% endif %}
+
+  <div class="card" style="margin-top:20px;">
+    <div class="hist-toolbar">
+      <h2 style="margin:0;">Your documents</h2>
+      {% if documents %}
+      <form method="POST" action="{{ url_for('history_delete_all') }}"
+            onsubmit="return confirm('Delete your entire document history? This cannot be undone.');">
+        <button type="submit" class="btn">Delete all history</button>
+      </form>
+      {% endif %}
+    </div>
+
+    {% if documents %}
+    <div class="hist-scroll">
+      <table class="hist-table">
+        <thead>
+          <tr><th>Filename</th><th>Uploaded (UTC)</th><th>Risk</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+        {% for doc in documents %}
+          <tr>
+            <td class="hist-fname">{{ doc.filename }}</td>
+            <td>{{ doc.created_at[:16] if doc.created_at else '' }}</td>
+            <td>{% if doc.risk_level %}<span class="hist-risk-{{ doc.risk_level }}">{{ doc.risk_level }}</span>{% else %}—{% endif %}</td>
+            <td class="hist-status-{{ doc.status }}">{{ doc.status|capitalize }}</td>
+            <td class="hist-actions">
+              {% if doc.status == 'completed' %}
+                <a class="btn btn-primary" href="{{ url_for('history_view', doc_id=doc.id) }}">Open report</a>
+              {% endif %}
+              <form method="POST" action="{{ url_for('history_delete', doc_id=doc.id) }}"
+                    onsubmit="return confirm('Delete this document and its analysis?');">
+                <button type="submit" class="btn">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p>No documents yet. Upload a contract from the dashboard and its analysis will appear here.</p>
+    {% endif %}
+  </div>
+
+  <p class="field-hint" style="margin-top:14px;">
+    Only the extracted text and the analysis are saved here. The uploaded PDF itself is deleted right after processing, and only you can see these documents.
+  </p>
+{% endblock %}
